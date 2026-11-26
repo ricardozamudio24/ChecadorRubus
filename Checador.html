@@ -1,0 +1,2300 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QRTime Sync - Control de Asistencia QR (OneDrive + Offline)</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        brand: {
+                            50: '#eff6ff',
+                            100: '#dbeafe',
+                            500: '#3b82f6',
+                            600: '#2563eb',
+                            700: '#1d4ed8',
+                            900: '#1e3a8a',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            background-color: #f1f5f9;
+            color: #0f172a;
+        }
+        .font-mono {
+            font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+        }
+        /* Animación de láser de escaneo */
+        @keyframes scan-sweep {
+            0% { top: 10%; opacity: 0.25; }
+            50% { top: 86%; opacity: 1; }
+            100% { top: 10%; opacity: 0.25; }
+        }
+        .scanner-laser {
+            position: absolute;
+            left: 12%;
+            right: 12%;
+            height: 3px;
+            background: linear-gradient(90deg, transparent, #2563eb, #38bdf8, #2563eb, transparent);
+            box-shadow: 0 0 12px #3b82f6;
+            animation: scan-sweep 2.2s ease-in-out infinite;
+            pointer-events: none;
+            z-index: 15;
+        }
+        /* Estilos de impresión exclusivamente para el gafete */
+        @media print {
+            body * {
+                visibility: hidden;
+            }
+            #printable-badge-card, #printable-badge-card * {
+                visibility: visible;
+            }
+            #printable-badge-card {
+                position: fixed;
+                left: 50%;
+                top: 50%;
+                transform: translate(-50%, -50%);
+                box-shadow: none !important;
+                border: 2px solid #94a3b8 !important;
+            }
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-brand-600 selection:text-white">
+
+    <!-- =====================================================
+         ENCABEZADO FIJO CON RELOJ Y ESTADO ONEDRIVE
+         ===================================================== -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
+            
+            <!-- Identidad de la App -->
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-brand-600 to-blue-800 text-white flex items-center justify-center shadow-md shadow-brand-600/20 shrink-0">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/>
+                        <rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 18h2v3h-2zM18 14h3v2h-3z"/>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 leading-none">
+                        QRTime <span class="text-brand-600">Sync</span>
+                    </h1>
+                    <p class="text-[11px] sm:text-xs text-slate-500 mt-0.5">Control de Asistencia QR • OneDrive + Offline</p>
+                </div>
+            </div>
+
+            <!-- Reloj en Vivo Compacto en Barra -->
+            <div class="hidden xl:flex items-center gap-3 bg-slate-900 text-white px-4 py-1.5 rounded-xl border border-slate-800 shadow-inner">
+                <span id="header-clock" class="font-mono text-lg font-bold tracking-wider tabular-nums text-blue-300">00:00:00</span>
+                <span class="text-slate-600">|</span>
+                <span id="header-date" class="text-xs text-slate-300 capitalize">Cargando fecha...</span>
+            </div>
+
+            <!-- Indicador de Sincronización y Navegación -->
+            <div class="flex items-center gap-2 sm:gap-3 flex-wrap">
+                <div id="sync-status-pill" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold border transition-all bg-slate-100 text-slate-700 border-slate-300">
+                    <span id="sync-status-dot" class="w-2.5 h-2.5 rounded-full bg-slate-500"></span>
+                    <span id="sync-status-label">Sin Webhook configurado</span>
+                </div>
+
+                <nav class="flex bg-slate-100 p-1 rounded-xl border border-slate-200">
+                    <button id="nav-kiosk-btn" onclick="switchMainView('kiosk')" class="px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all bg-white text-brand-600 shadow-sm">
+                        Terminal Kiosko
+                    </button>
+                    <button id="nav-admin-btn" onclick="requestAdminPanel()" class="px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all text-slate-600 hover:text-slate-900">
+                        Panel Admin
+                    </button>
+                </nav>
+            </div>
+        </div>
+    </header>
+
+    <!-- Contenedor de Notificaciones Toast -->
+    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full px-4 sm:px-0 pointer-events-none"></div>
+
+    <!-- =====================================================
+         CONTENIDO PRINCIPAL
+         ===================================================== -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+
+        <!-- =================================================
+             VISTA 1: TERMINAL RICHIE
+             ================================================= -->
+        <section id="view-kiosk" class="space-y-6">
+
+            <!-- Hero Reloj Digital + Selector de Modo de Marcaje -->
+            <div class="bg-gradient-to-br from-slate-900 via-blue-950 to-brand-900 rounded-3xl p-6 sm:p-8 text-white shadow-xl relative overflow-hidden">
+                <div class="absolute -right-16 -top-16 w-72 h-72 bg-blue-500/15 rounded-full blur-3xl pointer-events-none"></div>
+                <div class="absolute -left-16 -bottom-16 w-72 h-72 bg-sky-400/10 rounded-full blur-3xl pointer-events-none"></div>
+
+                <div class="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+                    <div class="space-y-2">
+                        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-blue-200 text-xs font-medium capitalize">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                            <span id="hero-date">Cargando fecha...</span>
+                        </div>
+                        <h2 class="text-2xl sm:text-3xl font-bold tracking-tight">Terminal de Control de Asistencia QR</h2>
+                        <p class="text-blue-100/80 text-sm max-w-xl">
+                            Escanea tu gafete QR frente a la cámara o con lector láser USB. Todos los registros se guardan al instante en modo Offline y se envían automáticamente a Excel en OneDrive.
+                        </p>
+
+                        <!-- Selector de Modo de Marcaje -->
+                        <div class="pt-2 flex flex-wrap items-center gap-2.5">
+                            <span class="text-xs font-semibold uppercase tracking-wider text-blue-200">Modo de marcaje:</span>
+                            <div class="inline-flex bg-black/35 p-1 rounded-xl border border-white/10">
+                                <button id="btn-mode-auto" onclick="setPunchMode('AUTO')" class="px-3 py-1 rounded-lg text-xs font-semibold transition-all bg-brand-600 text-white shadow">
+                                    ⚡ Automático Inteligente
+                                </button>
+                                <button id="btn-mode-manual" onclick="setPunchMode('MANUAL')" class="px-3 py-1 rounded-lg text-xs font-semibold transition-all text-slate-300 hover:text-white">
+                                    👆 Manual con Confirmación
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Reloj Digital Grande -->
+                    <div class="bg-black/35 backdrop-blur-md border border-white/15 px-6 sm:px-8 py-4 rounded-2xl text-center lg:text-right shrink-0">
+                        <div id="hero-clock" class="font-mono text-4xl sm:text-5xl lg:text-6xl font-bold tracking-wider tabular-nums text-white">
+                            00:00:00
+                        </div>
+                        <div class="text-xs font-mono text-blue-300 mt-1 tracking-widest uppercase">
+                            RELOJ OFICIAL DE JORNADA
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Grid Principal: Lector QR (Izquierda) + Estado Empleado y Feed (Derecha) -->
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+                <!-- Columna Izquierda: Cámara QR + Lector Láser USB + Simulador (5 cols) -->
+                <div class="lg:col-span-5 space-y-6">
+                    <div class="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm space-y-4">
+                        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                            <h3 class="font-bold text-slate-900 flex items-center gap-2">
+                                <svg class="w-5 h-5 text-brand-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                                <span>Escáner QR (Cámara Web)</span>
+                            </h3>
+                            <button id="btn-camera-toggle" onclick="toggleWebCamera()" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-brand-600 hover:bg-brand-700 text-white transition-all shadow-sm">
+                                Encender Cámara
+                            </button>
+                        </div>
+
+                        <!-- Visor de Video Nativo -->
+                        <div class="relative rounded-2xl overflow-hidden bg-slate-900 min-h-[250px] flex flex-col items-center justify-center border border-slate-800">
+                            <video id="camera-video" class="hidden w-full h-64 object-cover" playsinline muted></video>
+                            <div id="camera-laser" class="scanner-laser hidden"></div>
+
+                            <!-- Guía de encuadre cuando la cámara está activa -->
+                            <div id="camera-reticle" class="hidden absolute inset-0 pointer-events-none flex items-center justify-center">
+                                <div class="w-44 h-44 border-2 border-blue-400/80 rounded-2xl shadow-[0_0_0_9999px_rgba(15,23,42,0.45)]"></div>
+                            </div>
+
+                            <!-- Placeholder cuando la cámara está apagada -->
+                            <div id="camera-off-placeholder" class="p-6 text-center text-slate-300 space-y-3">
+                                <div class="w-16 h-16 rounded-2xl bg-white/10 mx-auto flex items-center justify-center text-blue-400">
+                                    <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                                        <path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/>
+                                        <path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/>
+                                        <rect x="7" y="7" width="10" height="10" rx="1"/>
+                                    </svg>
+                                </div>
+                                <div>
+                                    <p class="font-semibold text-white text-sm">Cámara en espera</p>
+                                    <p id="barcode-api-hint" class="text-xs text-slate-400 mt-1">
+                                        Presiona "Encender Cámara" para escanear gafetes QR o usa el lector láser USB abajo.
+                                    </p>
+                                </div>
+                            </div>
+
+                            <!-- Overlay de Cooldown tras lectura -->
+                            <div id="scan-cooldown-overlay" class="hidden absolute inset-0 bg-brand-900/90 backdrop-blur-sm z-20 flex flex-col items-center justify-center text-white p-4 text-center">
+                                <div class="w-12 h-12 rounded-full bg-emerald-500 flex items-center justify-center mb-2 shadow-lg">
+                                    <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+                                </div>
+                                <p class="font-bold text-base">¡Código QR Leído!</p>
+                                <p id="cooldown-countdown" class="text-xs text-blue-200 mt-1">Siguiente lectura en 3s...</p>
+                            </div>
+                        </div>
+
+                        <!-- Campo de Lectura Rápida para Lectores Láser USB / Manual -->
+                        <form onsubmit="handleUsbScannerInput(event)" class="pt-1">
+                            <label for="usb-qr-input" class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                                Lector Láser USB / Ingreso Manual de ID QR
+                            </label>
+                            <div class="flex gap-2">
+                                <input type="text" id="usb-qr-input" placeholder="Ej. EMP-1001" autocomplete="off" class="w-full font-mono text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 focus:outline-none focus:ring-2 focus:ring-brand-500 uppercase">
+                                <button type="submit" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold shrink-0 transition-all">
+                                    Checar
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <!-- Botones de Simulación Rápida (EMP-1001 a EMP-1004) -->
+                    <div class="bg-white rounded-3xl p-5 border border-slate-200 shadow-sm">
+                        <div class="flex items-center justify-between mb-2.5">
+                            <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Simulador Rápido de Escaneo</span>
+                            <span class="text-[11px] font-semibold text-brand-600">Clic para probar QR</span>
+                        </div>
+                        <div id="simulator-buttons-grid" class="grid grid-cols-2 gap-2">
+                            <!-- Generado dinámicamente -->
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Columna Derecha: Tarjeta del Empleado Escaneado + Últimos 6 Movimientos (7 cols) -->
+                <div class="lg:col-span-7 space-y-6">
+
+                    <!-- Tarjeta en Espera -->
+                    <div id="kiosk-idle-card" class="bg-white rounded-3xl p-8 sm:p-12 border border-slate-200 border-dashed text-center flex flex-col items-center justify-center min-h-[340px]">
+                        <div class="w-20 h-20 rounded-2xl bg-brand-50 text-brand-600 flex items-center justify-center mb-4">
+                            <svg class="w-10 h-10" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                                <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/>
+                                <rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM18 18h3v3h-3zM14 18h2v3h-2zM18 14h3v2h-3z"/>
+                            </svg>
+                        </div>
+                        <h3 class="text-xl font-bold text-slate-800">Listo para Escanear Gafete QR</h3>
+                        <p class="text-slate-500 max-w-md mt-2 text-sm">
+                            Muestra tu credencial QR frente a la cámara, pasa el lector láser USB o selecciona un colaborador de prueba en el simulador.
+                        </p>
+                    </div>
+
+                    <!-- Tarjeta Activa del Empleado Escaneado -->
+                    <div id="kiosk-scanned-card" class="hidden bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-sm space-y-6">
+                        
+                        <!-- Cabecera del Colaborador -->
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-100">
+                            <div class="flex items-center gap-4">
+                                <div id="scanned-avatar" class="w-16 h-16 rounded-2xl bg-brand-600 text-white font-bold text-2xl flex items-center justify-center shadow-md shrink-0">
+                                    CM
+                                </div>
+                                <div>
+                                    <div class="flex items-center gap-2 flex-wrap">
+                                        <h3 id="scanned-name" class="text-xl sm:text-2xl font-bold text-slate-900">Nombre Empleado</h3>
+                                        <span id="scanned-id-badge" class="font-mono text-xs font-bold px-2.5 py-0.5 rounded-md bg-brand-50 text-brand-700 border border-brand-200">EMP-1001</span>
+                                    </div>
+                                    <p id="scanned-meta" class="text-sm text-slate-500 font-medium mt-0.5">Puesto • Departamento</p>
+                                </div>
+                            </div>
+
+                            <div id="scanned-status-badge" class="self-start sm:self-center inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold border">
+                                <span id="scanned-status-dot" class="w-2.5 h-2.5 rounded-full"></span>
+                                <span id="scanned-status-text">Fuera de turno</span>
+                            </div>
+                        </div>
+
+                        <!-- Tiempos del Día Actual -->
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-4 rounded-2xl border border-slate-100">
+                            <div>
+                                <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">Entrada</span>
+                                <span id="day-time-in" class="font-mono font-bold text-slate-800 text-base">--:--</span>
+                            </div>
+                            <div>
+                                <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">Inicio Comida</span>
+                                <span id="day-time-lstart" class="font-mono font-bold text-slate-800 text-base">--:--</span>
+                            </div>
+                            <div>
+                                <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">Fin Comida</span>
+                                <span id="day-time-lend" class="font-mono font-bold text-slate-800 text-base">--:--</span>
+                            </div>
+                            <div>
+                                <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">Salida</span>
+                                <span id="day-time-out" class="font-mono font-bold text-slate-800 text-base">--:--</span>
+                            </div>
+                        </div>
+
+                        <!-- Banner de Confirmación Inmediata -->
+                        <div id="punch-success-banner" class="hidden rounded-2xl p-4 bg-emerald-600 text-white flex items-center justify-between shadow-lg">
+                            <div class="flex items-center gap-3">
+                                <div class="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
+                                    <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+                                </div>
+                                <div>
+                                    <div id="banner-title" class="font-bold text-base">¡Entrada Registrada!</div>
+                                    <div id="banner-subtitle" class="text-xs text-emerald-100">Guardado localmente y en cola de OneDrive</div>
+                                </div>
+                            </div>
+                            <div id="banner-clock" class="font-mono font-bold text-xl bg-black/25 px-3 py-1 rounded-xl">09:00</div>
+                        </div>
+
+                        <!-- Botones de Acción (Manual / Alternativos) -->
+                        <div class="space-y-3">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Opciones de registro disponibles</span>
+                                <button onclick="closeScannedCard()" class="text-xs text-slate-400 hover:text-slate-600 font-semibold">Limpiar pantalla</button>
+                            </div>
+
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <button id="action-btn-in" onclick="registerAttendanceEvent(activeScannedEmpId, 'ENTRADA')" class="flex items-center gap-3 p-4 rounded-2xl border-2 border-emerald-200 bg-emerald-50/70 hover:bg-emerald-600 hover:border-emerald-600 hover:text-white text-emerald-950 transition-all disabled:opacity-35 disabled:pointer-events-none text-left">
+                                    <div class="w-10 h-10 rounded-xl bg-emerald-500 text-white flex items-center justify-center shrink-0 font-bold text-xs">IN</div>
+                                    <div>
+                                        <div class="font-bold text-sm sm:text-base">Registrar Entrada</div>
+                                        <div class="text-xs opacity-75">Inicio de jornada laboral</div>
+                                    </div>
+                                </button>
+
+                                <button id="action-btn-lstart" onclick="registerAttendanceEvent(activeScannedEmpId, 'INICIO_COMIDA')" class="flex items-center gap-3 p-4 rounded-2xl border-2 border-amber-200 bg-amber-50/70 hover:bg-amber-500 hover:border-amber-500 hover:text-white text-amber-950 transition-all disabled:opacity-35 disabled:pointer-events-none text-left">
+                                    <div class="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 font-bold">🍽️</div>
+                                    <div>
+                                        <div class="font-bold text-sm sm:text-base">Inicio Comida</div>
+                                        <div class="text-xs opacity-75">Pausa para alimentos</div>
+                                    </div>
+                                </button>
+
+                                <button id="action-btn-lend" onclick="registerAttendanceEvent(activeScannedEmpId, 'FIN_COMIDA')" class="flex items-center gap-3 p-4 rounded-2xl border-2 border-sky-200 bg-sky-50/70 hover:bg-sky-600 hover:border-sky-600 hover:text-white text-sky-950 transition-all disabled:opacity-35 disabled:pointer-events-none text-left">
+                                    <div class="w-10 h-10 rounded-xl bg-sky-500 text-white flex items-center justify-center shrink-0 font-bold">☕</div>
+                                    <div>
+                                        <div class="font-bold text-sm sm:text-base">Fin Comida</div>
+                                        <div class="text-xs opacity-75">Regreso a labores</div>
+                                    </div>
+                                </button>
+
+                                <button id="action-btn-out" onclick="registerAttendanceEvent(activeScannedEmpId, 'SALIDA')" class="flex items-center gap-3 p-4 rounded-2xl border-2 border-rose-200 bg-rose-50/70 hover:bg-rose-600 hover:border-rose-600 hover:text-white text-rose-950 transition-all disabled:opacity-35 disabled:pointer-events-none text-left">
+                                    <div class="w-10 h-10 rounded-xl bg-rose-500 text-white flex items-center justify-center shrink-0 font-bold text-xs">OUT</div>
+                                    <div>
+                                        <div class="font-bold text-sm sm:text-base">Registrar Salida</div>
+                                        <div class="text-xs opacity-75">Fin de jornada laboral</div>
+                                    </div>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Lista en Tiempo Real de los Últimos 6 Movimientos del Día -->
+                    <div class="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm">
+                        <div class="flex items-center justify-between mb-4">
+                            <h4 class="font-bold text-slate-800 text-sm flex items-center gap-2">
+                                <span class="w-2 h-2 rounded-full bg-brand-600 animate-ping"></span>
+                                <span>Últimos 6 Movimientos de Hoy</span>
+                            </h4>
+                            <span id="today-total-punches" class="text-xs font-semibold bg-slate-100 text-slate-600 px-2.5 py-1 rounded-full">0 movimientos</span>
+                        </div>
+                        <div id="recent-punches-feed" class="space-y-2.5">
+                            <p class="text-sm text-slate-400 text-center py-4">Aún no hay movimientos registrados hoy.</p>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+        </section>
+
+        <!-- =================================================
+             VISTA 2: PANEL DE ADMINISTRACIÓN (4 PESTAÑAS)
+             ================================================= -->
+        <section id="view-admin" class="hidden space-y-6">
+
+            <!-- Cabecera del Panel Admin -->
+            <div class="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                    <div class="flex items-center gap-2">
+                        <span class="px-2.5 py-0.5 rounded-md bg-brand-100 text-brand-700 text-xs font-bold uppercase tracking-wider">Administración</span>
+                        <span id="admin-webhook-indicator" class="px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-600 text-xs font-semibold">OneDrive: Sin configurar</span>
+                    </div>
+                    <h2 class="text-2xl font-bold text-slate-900 mt-1">Gestión Central de Asistencia y OneDrive</h2>
+                    <p class="text-sm text-slate-500">Audita horas trabajadas, genera gafetes QR offline y configura tu Excel en OneDrive.</p>
+                </div>
+
+                <div class="flex items-center gap-2.5">
+                    <button onclick="syncPendingQueue(true)" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition-all">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>
+                            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>
+                        </svg>
+                        <span>Forzar Sincronización Ahora</span>
+                    </button>
+                    <button onclick="logoutAdminPanel()" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-semibold transition-all">
+                        Cerrar Sesión
+                    </button>
+                </div>
+            </div>
+
+            <!-- Barra de Navegación de las 4 Pestañas Admin -->
+            <div class="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap gap-1.5">
+                <button id="subtab-btn-reports" onclick="switchAdminTab('reports')" class="flex-1 min-w-[150px] py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold transition-all bg-brand-600 text-white shadow-sm">
+                    1. Bitácora y Reportes
+                </button>
+                <button id="subtab-btn-staff" onclick="switchAdminTab('staff')" class="flex-1 min-w-[150px] py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold transition-all text-slate-600 hover:bg-slate-100">
+                    2. Personal y Gafetes QR
+                </button>
+                <button id="subtab-btn-onedrive" onclick="switchAdminTab('onedrive')" class="flex-1 min-w-[150px] py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold transition-all text-slate-600 hover:bg-slate-100">
+                    3. Nube OneDrive (Power Automate)
+                </button>
+                <button id="subtab-btn-backup" onclick="switchAdminTab('backup')" class="flex-1 min-w-[150px] py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold transition-all text-slate-600 hover:bg-slate-100">
+                    4. Respaldo Local
+                </button>
+            </div>
+
+            <!-- =============================================
+                 PESTAÑA 1: BITÁCORA Y REPORTES
+                 ============================================= -->
+            <div id="admin-tab-reports" class="space-y-6">
+                <!-- KPIs -->
+                <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                        <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Personal Activo</span>
+                        <div id="kpi-staff-count" class="text-3xl font-extrabold text-slate-900 mt-1">0</div>
+                    </div>
+                    <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                        <span class="text-xs font-bold uppercase tracking-wider text-slate-400">En Turno Hoy</span>
+                        <div id="kpi-working-count" class="text-3xl font-extrabold text-emerald-600 mt-1">0</div>
+                    </div>
+                    <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                        <span class="text-xs font-bold uppercase tracking-wider text-slate-400">En Comida</span>
+                        <div id="kpi-lunch-count" class="text-3xl font-extrabold text-amber-500 mt-1">0</div>
+                    </div>
+                    <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                        <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Cola Pendiente OneDrive</span>
+                        <div id="kpi-queue-count" class="text-3xl font-extrabold text-brand-600 mt-1">0</div>
+                    </div>
+                </div>
+
+                <!-- Tabla de Asistencia -->
+                <div class="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+                    <div class="p-6 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                        <div>
+                            <h3 class="font-bold text-lg text-slate-900">Bitácora de Asistencia y Horas Netas</h3>
+                            <p class="text-xs text-slate-500">Descuenta automáticamente el tiempo de comida</p>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-2.5">
+                            <input type="date" id="report-filter-date" onchange="renderReportsTable()" class="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-medium">
+                            <select id="report-filter-dept" onchange="renderReportsTable()" class="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-medium">
+                                <option value="ALL">Todos los Deptos.</option>
+                            </select>
+                            <select id="report-filter-emp" onchange="renderReportsTable()" class="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-medium">
+                                <option value="ALL">Todos los Empleados</option>
+                            </select>
+                            <button onclick="exportReportCSV()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition-all">
+                                Exportar Excel (.csv)
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse">
+                            <thead>
+                                <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                                    <th class="py-3.5 px-4">Colaborador</th>
+                                    <th class="py-3.5 px-3">Fecha</th>
+                                    <th class="py-3.5 px-3">Entrada</th>
+                                    <th class="py-3.5 px-3">Comida</th>
+                                    <th class="py-3.5 px-3">Salida</th>
+                                    <th class="py-3.5 px-3">Horas Netas</th>
+                                    <th class="py-3.5 px-3 text-center">OneDrive</th>
+                                    <th class="py-3.5 px-4 text-right">Estado</th>
+                                </tr>
+                            </thead>
+                            <tbody id="reports-table-body" class="divide-y divide-slate-100 text-sm"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- =============================================
+                 PESTAÑA 2: PERSONAL Y GAFETES QR
+                 ============================================= -->
+            <div id="admin-tab-staff" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                
+                <!-- Formulario Alta de Empleado (5 cols) -->
+                <div class="lg:col-span-5 bg-white rounded-3xl p-6 border border-slate-200 shadow-sm space-y-4">
+                    <div>
+                        <h3 class="font-bold text-lg text-slate-900">Alta de Colaborador</h3>
+                        <p class="text-xs text-slate-500">Asigna un ID QR único para generar su credencial imprimible.</p>
+                    </div>
+
+                    <form onsubmit="handleCreateEmployee(event)" class="space-y-4">
+                        <div>
+                            <label class="block text-xs font-bold uppercase text-slate-500 mb-1">ID Código QR (Auto o Manual) *</label>
+                            <div class="flex gap-2">
+                                <input type="text" id="form-emp-id" required placeholder="EMP-1005" class="w-full font-mono text-sm bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 uppercase">
+                                <button type="button" onclick="fillNextEmployeeId()" class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold shrink-0">
+                                    Auto ID
+                                </button>
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold uppercase text-slate-500 mb-1">Nombre Completo *</label>
+                            <input type="text" id="form-emp-name" required placeholder="Ej. Mariana Ortega" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold uppercase text-slate-500 mb-1">Departamento *</label>
+                            <input type="text" id="form-emp-dept" required placeholder="Ej. Operaciones" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold uppercase text-slate-500 mb-1">Puesto *</label>
+                            <input type="text" id="form-emp-role" required placeholder="Ej. Supervisora de Turno" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm">
+                        </div>
+
+                        <button type="submit" class="w-full py-3 px-4 bg-brand-600 hover:bg-brand-700 text-white font-semibold rounded-xl text-sm shadow-sm transition-all">
+                            + Guardar Colaborador y Ver Gafete QR
+                        </button>
+                    </form>
+                </div>
+
+                <!-- Lista de Empleados con Generador de Gafete QR (7 cols) -->
+                <div class="lg:col-span-7 bg-white rounded-3xl p-6 border border-slate-200 shadow-sm space-y-4">
+                    <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                        <h3 class="font-bold text-lg text-slate-900">Directorio de Personal y Credenciales QR</h3>
+                        <span id="staff-total-pill" class="text-xs font-bold bg-brand-50 text-brand-700 px-3 py-1 rounded-full">0 empleados</span>
+                    </div>
+
+                    <div id="staff-directory-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <!-- Dinámico -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- =============================================
+                 PESTAÑA 3: NUBE ONEDRIVE (POWER AUTOMATE)
+                 ============================================= -->
+            <div id="admin-tab-onedrive" class="hidden grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                
+                <!-- Configuración de URL Webhook (7 cols) -->
+                <div class="lg:col-span-7 bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-sm space-y-5">
+                    <div>
+                        <span class="px-2.5 py-0.5 rounded-md bg-blue-50 text-brand-700 text-xs font-bold">Integración Microsoft 365</span>
+                        <h3 class="text-xl font-bold text-slate-900 mt-1">Conectar OneDrive / Excel Online</h3>
+                        <p class="text-xs sm:text-sm text-slate-500 mt-1">
+                            Cada checada se enviará por HTTP POST en formato JSON a tu flujo de Power Automate para insertarse como fila en tu libro de Excel en OneDrive.
+                        </p>
+                    </div>
+
+                    <div>
+                        <label for="power-automate-url" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                            URL Webhook HTTP POST de Power Automate
+                        </label>
+                        <input type="url" id="power-automate-url" placeholder="https://prod-xx.westus.logic.azure.com:443/workflows/..." class="w-full font-mono text-xs bg-slate-50 border border-slate-300 rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-brand-500">
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-3">
+                        <button onclick="savePowerAutomateUrl()" class="px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition-all">
+                            Guardar URL Webhook
+                        </button>
+                        <button onclick="testPowerAutomateWebhook()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition-all">
+                            Probar Conexión
+                        </button>
+                        <button onclick="clearPowerAutomateUrl()" class="px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs sm:text-sm font-semibold transition-all">
+                            Desconectar
+                        </button>
+                    </div>
+
+                    <!-- Plantilla Excel y Esquema JSON -->
+                    <div class="pt-4 border-t border-slate-100 space-y-4">
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50 p-4 rounded-2xl border border-slate-200">
+                            <div>
+                                <div class="font-bold text-sm text-slate-800">1. Plantilla Base para OneDrive</div>
+                                <div class="text-xs text-slate-500">Incluye las 9 columnas exactas listas para convertir en Tabla de Excel.</div>
+                            </div>
+                            <button onclick="downloadOneDriveTemplateCSV()" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold shrink-0 transition-all">
+                                Descargar Plantilla Excel (.csv)
+                            </button>
+                        </div>
+
+                        <div>
+                            <div class="flex items-center justify-between mb-1.5">
+                                <span class="text-xs font-bold uppercase tracking-wider text-slate-500">2. Esquema JSON de Ejemplo (Para Power Automate)</span>
+                                <button onclick="copySamplePayload()" class="text-xs font-bold text-brand-600 hover:text-brand-800">
+                                    📋 Copiar JSON
+                                </button>
+                            </div>
+                            <pre id="sample-json-box" class="bg-slate-900 text-emerald-300 font-mono text-xs p-4 rounded-2xl overflow-x-auto leading-relaxed">{
+  "id_registro": "EMP-1001_2026-11-25_1",
+  "fecha": "2026-11-25",
+  "hora": "08:57:00",
+  "id_empleado": "EMP-1001",
+  "nombre": "Carlos Mendoza",
+  "departamento": "Operaciones",
+  "puesto": "Gerente de Operaciones",
+  "evento": "ENTRADA",
+  "dispositivo": "Kiosko Principal"
+}</pre>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Guía Paso a Paso (5 cols) -->
+                <div class="lg:col-span-5 bg-white rounded-3xl p-6 border border-slate-200 shadow-sm space-y-4">
+                    <h4 class="font-bold text-base text-slate-900">Guía de Configuración en 4 Pasos</h4>
+                    <ol class="space-y-3 text-xs sm:text-sm text-slate-600 list-decimal list-inside">
+                        <li class="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                            <strong>Crea tu Excel en OneDrive:</strong> Descarga la plantilla CSV de la izquierda, ábrela en Excel, guárdala como <code class="font-mono text-brand-700">Asistencias_QR.xlsx</code> en tu OneDrive, selecciona los encabezados y presiona <kbd class="px-1.5 py-0.5 bg-white border rounded text-xs">Ctrl + T</kbd> para crear una Tabla.
+                        </li>
+                        <li class="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                            <strong>Abre Power Automate:</strong> Entra a <span class="font-semibold text-slate-800">make.powerautomate.com</span> → <em>Crear</em> → <em>Flujo de nube instantáneo</em> → elige <strong>"Cuando se recibe una solicitud HTTP"</strong>.
+                        </li>
+                        <li class="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                            <strong>Genera el Esquema:</strong> Haz clic en <em>"Usar una carga útil de ejemplo"</em>, pega el JSON de la izquierda y configura <em>"Quién puede desencadenar el flujo"</em> en <strong>Cualquier usuario</strong>.
+                        </li>
+                        <li class="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                            <strong>Conecta Excel Online:</strong> Agrega el paso <strong>"Agregar una fila a una tabla"</strong>, elige tu archivo de OneDrive, mapea los 9 campos, guarda el flujo y pega la URL generada aquí.
+                        </li>
+                    </ol>
+                </div>
+            </div>
+
+            <!-- =============================================
+                 PESTAÑA 4: RESPALDO LOCAL Y SEGURIDAD
+                 ============================================= -->
+            <div id="admin-tab-backup" class="hidden grid grid-cols-1 md:grid-cols-2 gap-6">
+                
+                <!-- Exportar / Importar JSON -->
+                <div class="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm space-y-4">
+                    <h3 class="font-bold text-lg text-slate-900">Copia de Seguridad Offline (JSON)</h3>
+                    <p class="text-xs sm:text-sm text-slate-500">
+                        Descarga una copia íntegra de empleados, asistencias y cola pendiente para migrar de equipo o resguardar información.
+                    </p>
+                    <div class="flex flex-wrap gap-3 pt-2">
+                        <button onclick="exportFullBackupJSON()" class="px-4 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition-all">
+                            Exportar Base Completa (.json)
+                        </button>
+                        <label class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs sm:text-sm font-semibold cursor-pointer transition-all">
+                            Importar Respaldo (.json)
+                            <input type="file" accept=".json" class="hidden" onchange="importFullBackupJSON(event)">
+                        </label>
+                    </div>
+
+                    <div class="pt-4 border-t border-slate-100">
+                        <h4 class="font-bold text-sm text-rose-700 mb-1">Restablecer Datos de Prueba</h4>
+                        <p class="text-xs text-slate-500 mb-3">Restaura los 4 empleados iniciales (EMP-1001 a EMP-1004) y limpia registros locales.</p>
+                        <button onclick="resetDemoDatabase()" class="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold border border-rose-200 transition-all">
+                            Reiniciar Datos de Demostración
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Cambiar Contraseña de Administración -->
+                <div class="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm space-y-4">
+                    <h3 class="font-bold text-lg text-slate-900">Seguridad del Panel Admin</h3>
+                    <p class="text-xs sm:text-sm text-slate-500">
+                        Actualiza la contraseña de acceso al Panel de Administración (por defecto es <span class="font-mono font-bold">****</span>).
+                    </p>
+                    <form onsubmit="handleChangeAdminPassword(event)" class="space-y-3">
+                        <div>
+                            <label class="block text-xs font-bold uppercase text-slate-500 mb-1">Nueva Contraseña</label>
+                            <input type="password" id="new-admin-pwd" required minlength="4" placeholder="Mínimo 4 caracteres" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm">
+                        </div>
+                        <button type="submit" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs sm:text-sm font-semibold transition-all">
+                            Actualizar Contraseña
+                        </button>
+                    </form>
+                </div>
+
+            </div>
+
+        </section>
+
+    </main>
+
+    <!-- =====================================================
+         MODAL 1: GAFETE / CREDENCIAL QR 100% OFFLINE
+         ===================================================== -->
+    <div id="badge-modal" class="hidden fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-5">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 class="font-bold text-lg text-slate-900">Credencial Laboral QR</h3>
+                <button onclick="closeBadgeModal()" class="text-slate-400 hover:text-slate-700 font-bold px-2 py-1">✕</button>
+            </div>
+
+            <!-- Tarjeta Imprimible -->
+            <div id="printable-badge-card" class="bg-gradient-to-b from-slate-900 via-blue-950 to-brand-900 text-white rounded-2xl p-6 text-center shadow-lg border border-slate-700 max-w-xs mx-auto">
+                <div class="text-[11px] font-extrabold tracking-widest uppercase text-blue-300">QRTime Sync • Control de Acceso</div>
+                <div class="w-12 h-1 bg-blue-400 mx-auto rounded-full my-2.5"></div>
+
+                <!-- Canvas QR Nativo 100% Offline -->
+                <div class="bg-white p-3.5 rounded-2xl inline-block shadow-inner my-2">
+                    <canvas id="offline-qr-canvas" width="180" height="180" class="block mx-auto"></canvas>
+                </div>
+
+                <h4 id="modal-badge-name" class="text-xl font-extrabold tracking-tight text-white mt-2">Nombre Colaborador</h4>
+                <p id="modal-badge-role" class="text-xs text-blue-200 font-semibold mt-0.5">Puesto</p>
+                <p id="modal-badge-dept" class="text-[11px] text-slate-300 uppercase tracking-wider mt-0.5">Departamento</p>
+
+                <div class="mt-4 pt-3 border-t border-white/15">
+                    <span id="modal-badge-id" class="font-mono text-sm font-bold tracking-widest text-sky-300">EMP-1001</span>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+                <button onclick="downloadBadgeImagePNG()" class="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm shadow-sm transition-all">
+                    Descargar PNG
+                </button>
+                <button onclick="window.print()" class="py-2.5 px-4 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-semibold text-sm shadow-sm transition-all">
+                    Imprimir Gafete
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- =====================================================
+         MODAL 2: ACCESO ADMINISTRACIÓN
+         ===================================================== -->
+    <div id="admin-login-modal" class="hidden fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-sm w-full p-6 sm:p-8 shadow-2xl space-y-4">
+            <h3 class="text-xl font-bold text-slate-900">Acceso al Panel Admin</h3>
+            <p class="text-xs text-slate-500">Ingresa la clave de administrador para gestionar personal, reportes y OneDrive.</p>
+
+            <div class="p-3 rounded-xl bg-blue-50 border border-blue-200 text-brand-900 text-xs">
+                Contraseña inicial: <strong class="font-mono text-sm">****</strong>
+            </div>
+
+            <form onsubmit="submitAdminLogin(event)" class="space-y-4">
+                <input type="password" id="login-admin-pwd" required placeholder="••••" class="w-full font-mono text-center text-2xl tracking-widest bg-slate-50 border border-slate-300 rounded-xl py-3">
+                <p id="login-admin-err" class="hidden text-xs text-rose-600 font-semibold">Contraseña incorrecta.</p>
+                <div class="flex gap-3">
+                    <button type="button" onclick="closeAdminLoginModal()" class="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm">Cancelar</button>
+                    <button type="submit" class="flex-1 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-semibold text-sm">Ingresar</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- =====================================================
+         JAVASCRIPT COMPLETO: MOTOR QR NATIVO + OFFLINE + ONEDRIVE
+         ===================================================== -->
+    <script>
+        /* =====================================================================
+           MÓDULO 1: GENERADOR DE CÓDIGOS QR 100% PURO EN JAVASCRIPT (OFFLINE)
+           Implementación estándar ISO/IEC 18004 (Modo Byte, Nivel Corrección L/M)
+           Garantiza renderizado instantáneo sin CDNs ni internet.
+           ===================================================================== */
+        const PureQR = (function() {
+            // Tablas de Galois GF(256) para Reed-Solomon
+            const EXP_TABLE = new Array(256);
+            const LOG_TABLE = new Array(256);
+            for (let i = 0; i < 8; i++) EXP_TABLE[i] = 1 << i;
+            for (let i = 8; i < 256; i++) {
+                EXP_TABLE[i] = EXP_TABLE[i - 4] ^ EXP_TABLE[i - 5] ^ EXP_TABLE[i - 6] ^ EXP_TABLE[i - 8];
+            }
+            for (let i = 0; i < 255; i++) LOG_TABLE[EXP_TABLE[i]] = i;
+
+            function glog(n) {
+                if (n < 1) throw new Error("glog(" + n + ")");
+                return LOG_TABLE[n];
+            }
+            function gexp(n) {
+                while (n < 0) n += 255;
+                while (n >= 256) n -= 255;
+                return EXP_TABLE[n];
+            }
+
+            function Polynomial(num, shift) {
+                let offset = 0;
+                while (offset < num.length && num[offset] === 0) offset++;
+                this.num = new Array(num.length - offset + shift);
+                for (let i = 0; i < num.length - offset; i++) this.num[i] = num[i + offset];
+                for (let i = num.length - offset; i < this.num.length; i++) this.num[i] = 0;
+            }
+            Polynomial.prototype.get = function(i) { return this.num[i]; };
+            Polynomial.prototype.getLength = function() { return this.num.length; };
+            Polynomial.prototype.multiply = function(e) {
+                const num = new Array(this.getLength() + e.getLength() - 1).fill(0);
+                for (let i = 0; i < this.getLength(); i++) {
+                    for (let j = 0; j < e.getLength(); j++) {
+                        num[i + j] ^= gexp(glog(this.get(i)) + glog(e.get(j)));
+                    }
+                }
+                return new Polynomial(num, 0);
+            };
+            Polynomial.prototype.mod = function(e) {
+                if (this.getLength() - e.getLength() < 0) return this;
+                const ratio = glog(this.get(0)) - glog(e.get(0));
+                const num = this.num.slice();
+                for (let i = 0; i < e.getLength(); i++) {
+                    num[i] ^= gexp(glog(e.get(i)) + ratio);
+                }
+                return new Polynomial(num, 0).mod(e);
+            };
+
+            function getErrorCorrectPolynomial(errorCorrectLength) {
+                let a = new Polynomial([1], 0);
+                for (let i = 0; i < errorCorrectLength; i++) {
+                    a = a.multiply(new Polynomial([1, gexp(i)], 0));
+                }
+                return a;
+            }
+
+            // Bloques RS para Versiones 1 a 4, Nivel M (15% corrección)
+            // [totalCount, dataCount]
+            const RS_BLOCKS_M = {
+                1: [[26, 16]],
+                2: [[44, 28]],
+                3: [[70, 44]],
+                4: [[50, 32], [50, 32]]
+            };
+
+            const PATTERN_POS = {
+                1: [],
+                2: [6, 18],
+                3: [6, 22],
+                4: [6, 26]
+            };
+
+            function getBCHDigit(data) {
+                let digit = 0;
+                while (data !== 0) { digit++; data >>>= 1; }
+                return digit;
+            }
+
+            function getBCHTypeInfo(data) {
+                const G15 = (1 << 10) | (1 << 8) | (1 << 5) | (1 << 4) | (1 << 2) | (1 << 1) | (1 << 0);
+                const G15_MASK = (1 << 14) | (1 << 12) | (1 << 10) | (1 << 4) | (1 << 1);
+                let d = data << 10;
+                while (getBCHDigit(d) - getBCHDigit(G15) >= 0) {
+                    d ^= (G15 << (getBCHDigit(d) - getBCHDigit(G15)));
+                }
+                return ((data << 10) | d) ^ G15_MASK;
+            }
+
+            function createMatrix(text) {
+                const bytes = new TextEncoder().encode(text);
+                // Determinar versión mínima (1..4) en Nivel M
+                let version = 1;
+                if (bytes.length <= 14) version = 1;
+                else if (bytes.length <= 26) version = 2;
+                else if (bytes.length <= 42) version = 3;
+                else version = 4;
+
+                const moduleCount = version * 4 + 17;
+                const modules = Array.from({ length: moduleCount }, () => new Array(moduleCount).fill(null));
+
+                function setupPositionProbePattern(row, col) {
+                    for (let r = -1; r <= 7; r++) {
+                        if (row + r <= -1 || moduleCount <= row + r) continue;
+                        for (let c = -1; c <= 7; c++) {
+                            if (col + c <= -1 || moduleCount <= col + c) continue;
+                            if ((0 <= r && r <= 6 && (c === 0 || c === 6)) ||
+                                (0 <= c && c <= 6 && (r === 0 || r === 6)) ||
+                                (2 <= r && r <= 4 && 2 <= c && c <= 4)) {
+                                modules[row + r][col + c] = true;
+                            } else {
+                                modules[row + r][col + c] = false;
+                            }
+                        }
+                    }
+                }
+
+                setupPositionProbePattern(0, 0);
+                setupPositionProbePattern(moduleCount - 7, 0);
+                setupPositionProbePattern(0, moduleCount - 7);
+
+                // Patrones de alineación
+                const pos = PATTERN_POS[version];
+                for (let i = 0; i < pos.length; i++) {
+                    for (let j = 0; j < pos.length; j++) {
+                        const row = pos[i], col = pos[j];
+                        if (modules[row][col] !== null) continue;
+                        for (let r = -2; r <= 2; r++) {
+                            for (let c = -2; c <= 2; c++) {
+                                modules[row + r][col + c] = (Math.abs(r) === 2 || Math.abs(c) === 2 || (r === 0 && c === 0));
+                            }
+                        }
+                    }
+                }
+
+                // Patrones de sincronización (Timing)
+                for (let r = 8; r < moduleCount - 8; r++) {
+                    if (modules[r][6] === null) modules[r][6] = (r % 2 === 0);
+                }
+                for (let c = 8; c < moduleCount - 8; c++) {
+                    if (modules[6][c] === null) modules[6][c] = (c % 2 === 0);
+                }
+
+                // Módulo oscuro fijo
+                modules[moduleCount - 8][8] = true;
+
+                // Información de formato (Nivel M = 0, Máscara 0 = 0 -> (0 << 3) | 0 = 0)
+                const typeInfo = getBCHTypeInfo((0 << 3) | 0);
+                for (let i = 0; i < 15; i++) {
+                    const mod = ((typeInfo >> i) & 1) === 1;
+                    if (i < 6) modules[i][8] = mod;
+                    else if (i < 8) modules[i + 1][8] = mod;
+                    else modules[moduleCount - 15 + i][8] = mod;
+
+                    if (i < 8) modules[8][moduleCount - i - 1] = mod;
+                    else if (i < 9) modules[8][15 - i - 1 + 1] = mod;
+                    else modules[8][15 - i - 1] = mod;
+                }
+
+                // Codificar flujo de bits (Modo Byte: 0100)
+                const buffer = [];
+                function putBits(num, length) {
+                    for (let i = 0; i < length; i++) {
+                        buffer.push(((num >>> (length - i - 1)) & 1) === 1);
+                    }
+                }
+
+                putBits(4, 4); // Modo Byte
+                putBits(bytes.length, 8);
+                for (let i = 0; i < bytes.length; i++) putBits(bytes[i], 8);
+
+                const rsBlocks = RS_BLOCKS_M[version];
+                const totalDataCount = rsBlocks.reduce((acc, b) => acc + b[1], 0);
+                if (buffer.length + 4 <= totalDataCount * 8) putBits(0, 4);
+                while (buffer.length % 8 !== 0) buffer.push(false);
+
+                const PAD0 = 0xEC, PAD1 = 0x11;
+                let padToggle = true;
+                while (buffer.length < totalDataCount * 8) {
+                    putBits(padToggle ? PAD0 : PAD1, 8);
+                    padToggle = !padToggle;
+                }
+
+                // Convertir bits a bytes
+                const dataBytes = new Array(totalDataCount);
+                for (let i = 0; i < totalDataCount; i++) {
+                    let b = 0;
+                    for (let j = 0; j < 8; j++) {
+                        if (buffer[i * 8 + j]) b |= (1 << (7 - j));
+                    }
+                    dataBytes[i] = b;
+                }
+
+                // Reed-Solomon por bloques
+                let offset = 0;
+                const dcdata = [];
+                const ecdata = [];
+                let maxDcCount = 0, maxEcCount = 0;
+
+                for (let r = 0; r < rsBlocks.length; r++) {
+                    const dcCount = rsBlocks[r][1];
+                    const ecCount = rsBlocks[r][0] - dcCount;
+                    maxDcCount = Math.max(maxDcCount, dcCount);
+                    maxEcCount = Math.max(maxEcCount, ecCount);
+
+                    const dc = dataBytes.slice(offset, offset + dcCount);
+                    offset += dcCount;
+                    dcdata.push(dc);
+
+                    const rsPoly = getErrorCorrectPolynomial(ecCount);
+                    const rawPoly = new Polynomial(dc, rsPoly.getLength() - 1);
+                    const modPoly = rawPoly.mod(rsPoly);
+                    const ec = new Array(rsPoly.getLength() - 1);
+                    for (let i = 0; i < ec.length; i++) {
+                        const modIndex = i + modPoly.getLength() - ec.length;
+                        ec[i] = modIndex >= 0 ? modPoly.get(modIndex) : 0;
+                    }
+                    ecdata.push(ec);
+                }
+
+                const finalData = [];
+                for (let i = 0; i < maxDcCount; i++) {
+                    for (let r = 0; r < rsBlocks.length; r++) {
+                        if (i < dcdata[r].length) finalData.push(dcdata[r][i]);
+                    }
+                }
+                for (let i = 0; i < maxEcCount; i++) {
+                    for (let r = 0; r < rsBlocks.length; r++) {
+                        if (i < ecdata[r].length) finalData.push(ecdata[r][i]);
+                    }
+                }
+
+                // Mapear bits en zigzag con Máscara 0: (row + col) % 2 === 0
+                let inc = -1;
+                let row = moduleCount - 1;
+                let bitIndex = 7;
+                let byteIndex = 0;
+
+                for (let col = moduleCount - 1; col > 0; col -= 2) {
+                    if (col === 6) col--;
+                    while (true) {
+                        for (let c = 0; c < 2; c++) {
+                            if (modules[row][col - c] === null) {
+                                let dark = false;
+                                if (byteIndex < finalData.length) {
+                                    dark = (((finalData[byteIndex] >>> bitIndex) & 1) === 1);
+                                }
+                                // Aplicar Máscara 0
+                                if ((row + (col - c)) % 2 === 0) dark = !dark;
+                                modules[row][col - c] = dark;
+                                bitIndex--;
+                                if (bitIndex === -1) {
+                                    byteIndex++;
+                                    bitIndex = 7;
+                                }
+                            }
+                        }
+                        row += inc;
+                        if (row < 0 || moduleCount <= row) {
+                            row -= inc;
+                            inc = -inc;
+                            break;
+                        }
+                    }
+                }
+
+                return modules;
+            }
+
+            function drawToCanvas(canvas, text) {
+                const matrix = createMatrix(text);
+                const count = matrix.length;
+                const ctx = canvas.getContext('2d');
+                const size = canvas.width;
+                const quietZone = 2;
+                const tile = size / (count + quietZone * 2);
+
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, size, size);
+
+                ctx.fillStyle = '#0f172a';
+                for (let r = 0; r < count; r++) {
+                    for (let c = 0; c < count; c++) {
+                        if (matrix[r][c]) {
+                            ctx.fillRect(
+                                Math.round((c + quietZone) * tile),
+                                Math.round((r + quietZone) * tile),
+                                Math.ceil(tile),
+                                Math.ceil(tile)
+                            );
+                        }
+                    }
+                }
+            }
+
+            return { drawToCanvas };
+        })();
+
+        /* =====================================================================
+           MÓDULO 2: ALMACENAMIENTO LOCAL Y ESTADO DE APLICACIÓN
+           ===================================================================== */
+        const STORAGE = {
+            EMPLOYEES: 'qrtime_od_employees_v1',
+            ATTENDANCE: 'qrtime_od_attendance_v1',
+            SYNC_QUEUE: 'qrtime_od_queue_v1',
+            WEBHOOK_URL: 'qrtime_od_webhook_url_v1',
+            ADMIN_PWD: 'qrtime_od_admin_pwd_v1',
+            PUNCH_MODE: 'qrtime_od_punch_mode_v1'
+        };
+
+        const DEFAULT_EMPLOYEES = [
+            { id: 'EMP-1001', name: 'Carlos Mendoza', dept: 'Operaciones', role: 'Gerente de Operaciones' },
+            { id: 'EMP-1002', name: 'Sofía Ramírez', dept: 'Recursos Humanos', role: 'Especialista RH' },
+            { id: 'EMP-1003', name: 'Diego Hernández', dept: 'Sistemas', role: 'Ingeniero de Soporte' },
+            { id: 'EMP-1004', name: 'Valeria Torres', dept: 'Logística', role: 'Coordinadora Logística' }
+        ];
+
+        function loadStorage(key, fallback) {
+            try {
+                const raw = localStorage.getItem(key);
+                return raw ? JSON.parse(raw) : fallback;
+            } catch (e) {
+                return fallback;
+            }
+        }
+
+        function saveStorage(key, val) {
+            localStorage.setItem(key, JSON.stringify(val));
+        }
+
+        let employees = loadStorage(STORAGE.EMPLOYEES, null);
+        if (!employees) {
+            employees = [...DEFAULT_EMPLOYEES];
+            saveStorage(STORAGE.EMPLOYEES, employees);
+        }
+        let attendanceRecords = loadStorage(STORAGE.ATTENDANCE, []);
+        let syncQueue = loadStorage(STORAGE.SYNC_QUEUE, []);
+        let webhookUrl = localStorage.getItem(STORAGE.WEBHOOK_URL) || '';
+        let adminPassword = localStorage.getItem(STORAGE.ADMIN_PWD) || '2417';
+        let punchMode = localStorage.getItem(STORAGE.PUNCH_MODE) || 'AUTO';
+
+        let isAdminLoggedIn = false;
+        let activeScannedEmpId = null;
+        let isSyncing = false;
+        let cameraStream = null;
+        let cameraScanTimer = null;
+        let scanCooldownActive = false;
+        let currentBadgeEmployee = null;
+
+        /* =====================================================================
+           MÓDULO 3: RELOJ DIGITAL Y UTILIDADES DE TIEMPO
+           ===================================================================== */
+        function updateClocks() {
+            const now = new Date();
+            const hh = String(now.getHours()).padStart(2, '0');
+            const mm = String(now.getMinutes()).padStart(2, '0');
+            const ss = String(now.getSeconds()).padStart(2, '0');
+            const timeStr = `${hh}:${mm}:${ss}`;
+
+            const dateStr = now.toLocaleDateString('es-MX', {
+                weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
+            });
+
+            document.getElementById('header-clock').textContent = timeStr;
+            document.getElementById('header-date').textContent = dateStr;
+            document.getElementById('hero-clock').textContent = timeStr;
+            document.getElementById('hero-date').textContent = dateStr;
+        }
+        setInterval(updateClocks, 1000);
+        updateClocks();
+
+        function getTodayISO() {
+            const d = new Date();
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        }
+
+        function formatTimeOnly(isoStr, withSeconds = false) {
+            if (!isoStr) return '--:--';
+            return new Date(isoStr).toLocaleTimeString('es-MX', {
+                hour: '2-digit', minute: '2-digit', second: withSeconds ? '2-digit' : undefined, hour12: false
+            });
+        }
+
+        /* =====================================================================
+           MÓDULO 4: FEEDBACK SONORO (WEB AUDIO API SIN ARCHIVOS)
+           ===================================================================== */
+        function playFeedbackTone(kind = 'ok') {
+            try {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (!AudioCtx) return;
+                const ctx = new AudioCtx();
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+
+                if (kind === 'ok') {
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(880, ctx.currentTime);
+                    osc.frequency.setValueAtTime(1318.5, ctx.currentTime + 0.08);
+                    gain.gain.setValueAtTime(0.14, ctx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+                    osc.start();
+                    osc.stop(ctx.currentTime + 0.26);
+                } else {
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(210, ctx.currentTime);
+                    gain.gain.setValueAtTime(0.15, ctx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
+                    osc.start();
+                    osc.stop(ctx.currentTime + 0.31);
+                }
+            } catch (e) {}
+        }
+
+        /* =====================================================================
+           MÓDULO 5: SINCRONIZACIÓN AUTOMÁTICA CON ONEDRIVE (POWER AUTOMATE)
+           ===================================================================== */
+        function updateSyncStatusUI() {
+            const pill = document.getElementById('sync-status-pill');
+            const dot = document.getElementById('sync-status-dot');
+            const label = document.getElementById('sync-status-label');
+            const adminInd = document.getElementById('admin-webhook-indicator');
+
+            const pending = syncQueue.length;
+
+            if (isSyncing) {
+                pill.className = 'inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold border bg-blue-50 text-brand-700 border-blue-200';
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-brand-600 animate-ping';
+                label.textContent = 'Sincronizando...';
+                return;
+            }
+
+            if (!webhookUrl) {
+                pill.className = 'inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold border bg-slate-100 text-slate-700 border-slate-300';
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-slate-400';
+                label.textContent = pending > 0 ? `Sin Webhook (Cola: ${pending})` : 'Sin Webhook configurado';
+            } else if (!navigator.onLine) {
+                pill.className = 'inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold border bg-amber-50 text-amber-800 border-amber-200';
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-500';
+                label.textContent = `Modo Offline (Cola local: ${pending} registros)`;
+            } else if (pending > 0) {
+                pill.className = 'inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold border bg-amber-50 text-amber-800 border-amber-200';
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse';
+                label.textContent = `Pendientes por subir: ${pending}`;
+            } else {
+                pill.className = 'inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold border bg-emerald-50 text-emerald-700 border-emerald-200';
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500';
+                label.textContent = 'En Línea (Sincronizado)';
+            }
+
+            if (adminInd) {
+                adminInd.textContent = webhookUrl ? 'OneDrive: Webhook Activo ✓' : 'OneDrive: Sin configurar';
+                adminInd.className = webhookUrl
+                    ? 'px-2.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-xs font-bold'
+                    : 'px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-600 text-xs font-semibold';
+            }
+        }
+
+        function enqueueOneDrivePayload(payload) {
+            syncQueue.push(payload);
+            saveStorage(STORAGE.SYNC_QUEUE, syncQueue);
+            updateSyncStatusUI();
+
+            if (navigator.onLine && webhookUrl) {
+                syncPendingQueue(false);
+            }
+        }
+
+        window.syncPendingQueue = async function(manualFeedback = false) {
+            if (isSyncing) return;
+
+            if (!webhookUrl) {
+                if (manualFeedback) {
+                    showToast('Configura primero la URL Webhook de Power Automate en la pestaña "Nube OneDrive".', 'info');
+                }
+                updateSyncStatusUI();
+                return;
+            }
+
+            if (!navigator.onLine) {
+                if (manualFeedback) {
+                    showToast(`Sin conexión a internet. Hay ${syncQueue.length} registro(s) seguros en cola local.`, 'info');
+                }
+                updateSyncStatusUI();
+                return;
+            }
+
+            if (syncQueue.length === 0) {
+                if (manualFeedback) {
+                    showToast('Todos los registros ya están sincronizados en OneDrive.', 'success');
+                }
+                updateSyncStatusUI();
+                return;
+            }
+
+            isSyncing = true;
+            updateSyncStatusUI();
+
+            const remaining = [];
+            let uploaded = 0;
+
+            for (const item of syncQueue) {
+                try {
+                    const response = await fetch(webhookUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(item)
+                    });
+
+                    if (!response.ok) {
+                        throw new Error(`HTTP ${response.status}`);
+                    }
+
+                    // Marcar el movimiento y el registro diario como sincronizados
+                    const dayRec = attendanceRecords.find(r => r.employeeId === item.id_empleado && r.date === item.fecha);
+                    if (dayRec && Array.isArray(dayRec.logs)) {
+                        const logEntry = dayRec.logs.find(l => l.id_registro === item.id_registro);
+                        if (logEntry) logEntry.synced = true;
+                        dayRec.synced = dayRec.logs.every(l => l.synced);
+                    }
+                    uploaded++;
+                } catch (err) {
+                    console.warn('Fallo al enviar registro a Power Automate, permanece en cola:', err);
+                    remaining.push(item);
+                }
+            }
+
+            syncQueue = remaining;
+            saveStorage(STORAGE.SYNC_QUEUE, syncQueue);
+            saveStorage(STORAGE.ATTENDANCE, attendanceRecords);
+
+            isSyncing = false;
+            updateSyncStatusUI();
+            refreshUI();
+
+            if (uploaded > 0) {
+                showToast(`✓ ${uploaded} registro(s) enviados a Excel en OneDrive.`, 'success');
+            } else if (manualFeedback) {
+                showToast('No se pudo conectar con Power Automate. Revisa la URL o tu red.', 'error');
+            }
+        };
+
+        window.addEventListener('online', () => {
+            showToast('Conexión a internet restablecida. Sincronizando cola con OneDrive...', 'info');
+            updateSyncStatusUI();
+            syncPendingQueue(false);
+        });
+
+        window.addEventListener('offline', () => {
+            showToast('Modo Offline activado. Las checadas se guardarán localmente.', 'info');
+            updateSyncStatusUI();
+        });
+
+        /* =====================================================================
+           MÓDULO 6: ESCÁNER QR POR CÁMARA (BarcodeDetector API) Y USB
+           ===================================================================== */
+        window.toggleWebCamera = async function() {
+            const video = document.getElementById('camera-video');
+            const placeholder = document.getElementById('camera-off-placeholder');
+            const laser = document.getElementById('camera-laser');
+            const reticle = document.getElementById('camera-reticle');
+            const btn = document.getElementById('btn-camera-toggle');
+
+            if (cameraStream) {
+                cameraStream.getTracks().forEach(t => t.stop());
+                cameraStream = null;
+                if (cameraScanTimer) clearInterval(cameraScanTimer);
+                video.classList.add('hidden');
+                laser.classList.add('hidden');
+                reticle.classList.add('hidden');
+                placeholder.classList.remove('hidden');
+                btn.textContent = 'Encender Cámara';
+                btn.className = 'px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-brand-600 hover:bg-brand-700 text-white transition-all shadow-sm';
+                return;
+            }
+
+            try {
+                cameraStream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: 'environment' },
+                    audio: false
+                });
+                video.srcObject = cameraStream;
+                await video.play();
+
+                placeholder.classList.add('hidden');
+                video.classList.remove('hidden');
+                laser.classList.remove('hidden');
+                reticle.classList.remove('hidden');
+                btn.textContent = 'Apagar Cámara';
+                btn.className = 'px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white transition-all shadow-sm';
+
+                if ('BarcodeDetector' in window) {
+                    const detector = new BarcodeDetector({ formats: ['qr_code'] });
+                    cameraScanTimer = setInterval(async () => {
+                        if (!cameraStream || scanCooldownActive || video.readyState < 2) return;
+                        try {
+                            const codes = await detector.detect(video);
+                            if (codes && codes.length > 0 && codes[0].rawValue) {
+                                processScannedQrCode(codes[0].rawValue, false);
+                            }
+                        } catch (e) {}
+                    }, 350);
+                    showToast('Cámara y detector QR nativo activos.', 'info');
+                } else {
+                    showToast('Cámara encendida. Si tu navegador no soporta BarcodeDetector, usa el campo USB o el simulador.', 'info');
+                }
+            } catch (err) {
+                showToast('No se pudo abrir la cámara. Verifica los permisos del navegador.', 'error');
+            }
+        };
+
+        window.handleUsbScannerInput = function(e) {
+            e.preventDefault();
+            const inp = document.getElementById('usb-qr-input');
+            const val = inp.value.trim().toUpperCase();
+            if (!val) return;
+            inp.value = '';
+            processScannedQrCode(val, true);
+        };
+
+        window.processScannedQrCode = function(rawText, skipCooldown = false) {
+            if (scanCooldownActive && !skipCooldown) return;
+
+            const code = String(rawText).trim().toUpperCase();
+            const emp = employees.find(e => e.id.toUpperCase() === code);
+
+            if (!emp) {
+                playFeedbackTone('err');
+                showToast(`Código QR no registrado: "${code}"`, 'error');
+                triggerScanCooldown(2);
+                return;
+            }
+
+            activeScannedEmpId = emp.id;
+            const today = getTodayISO();
+            const rec = getEmployeeDayRecord(emp.id, today);
+            const status = evaluateTurnStatus(rec);
+
+            if (punchMode === 'AUTO') {
+                if (status.nextAutoEvent) {
+                    registerAttendanceEvent(emp.id, status.nextAutoEvent);
+                    triggerScanCooldown(3);
+                } else {
+                    playFeedbackTone('err');
+                    renderScannedEmployeePanel(emp.id, false);
+                    showToast(`${emp.name} ya finalizó su jornada de hoy.`, 'info');
+                    triggerScanCooldown(2);
+                }
+            } else {
+                playFeedbackTone('ok');
+                renderScannedEmployeePanel(emp.id, false);
+                showToast(`Identificado: ${emp.name}. Elige el movimiento a registrar.`, 'info');
+                triggerScanCooldown(2);
+            }
+        };
+
+        function triggerScanCooldown(seconds) {
+            scanCooldownActive = true;
+            const overlay = document.getElementById('scan-cooldown-overlay');
+            const label = document.getElementById('cooldown-countdown');
+            overlay.classList.remove('hidden');
+
+            let left = seconds;
+            label.textContent = `Siguiente lectura en ${left}s...`;
+
+            const timer = setInterval(() => {
+                left--;
+                if (left <= 0) {
+                    clearInterval(timer);
+                    scanCooldownActive = false;
+                    overlay.classList.add('hidden');
+                } else {
+                    label.textContent = `Siguiente lectura en ${left}s...`;
+                }
+            }, 1000);
+        }
+
+        window.setPunchMode = function(mode) {
+            punchMode = mode;
+            localStorage.setItem(STORAGE.PUNCH_MODE, mode);
+            const autoBtn = document.getElementById('btn-mode-auto');
+            const manBtn = document.getElementById('btn-mode-manual');
+
+            if (mode === 'AUTO') {
+                autoBtn.className = 'px-3 py-1 rounded-lg text-xs font-semibold transition-all bg-brand-600 text-white shadow';
+                manBtn.className = 'px-3 py-1 rounded-lg text-xs font-semibold transition-all text-slate-300 hover:text-white';
+            } else {
+                manBtn.className = 'px-3 py-1 rounded-lg text-xs font-semibold transition-all bg-brand-600 text-white shadow';
+                autoBtn.className = 'px-3 py-1 rounded-lg text-xs font-semibold transition-all text-slate-300 hover:text-white';
+            }
+        };
+
+        /* =====================================================================
+           MÓDULO 7: LÓGICA DE JORNADA Y MARCAJE
+           ===================================================================== */
+        function getEmployeeDayRecord(empId, dateIso = getTodayISO()) {
+            return attendanceRecords.find(r => r.employeeId === empId && r.date === dateIso) || null;
+        }
+
+        function evaluateTurnStatus(rec) {
+            if (!rec || !rec.clockIn) {
+                return {
+                    code: 'OUT',
+                    label: 'Fuera de turno',
+                    badgeClass: 'bg-slate-100 text-slate-600 border-slate-200',
+                    dotClass: 'bg-slate-400',
+                    allowed: ['ENTRADA'],
+                    nextAutoEvent: 'ENTRADA'
+                };
+            }
+            if (rec.clockOut) {
+                return {
+                    code: 'DONE',
+                    label: 'Jornada finalizada',
+                    badgeClass: 'bg-blue-50 text-brand-700 border-blue-200',
+                    dotClass: 'bg-brand-600',
+                    allowed: [],
+                    nextAutoEvent: null
+                };
+            }
+            if (rec.lunchStart && !rec.lunchEnd) {
+                return {
+                    code: 'LUNCH',
+                    label: 'En comida',
+                    badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
+                    dotClass: 'bg-amber-500 animate-pulse',
+                    allowed: ['FIN_COMIDA'],
+                    nextAutoEvent: 'FIN_COMIDA'
+                };
+            }
+            if (rec.lunchStart && rec.lunchEnd) {
+                return {
+                    code: 'WORK_POST',
+                    label: 'En turno (Post-comida)',
+                    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+                    dotClass: 'bg-emerald-500 animate-pulse',
+                    allowed: ['SALIDA'],
+                    nextAutoEvent: 'SALIDA'
+                };
+            }
+            return {
+                code: 'WORK',
+                label: 'En turno',
+                badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+                dotClass: 'bg-emerald-500 animate-pulse',
+                allowed: ['INICIO_COMIDA', 'SALIDA'],
+                nextAutoEvent: 'INICIO_COMIDA'
+            };
+        }
+
+        window.registerAttendanceEvent = function(empId, eventType) {
+            const emp = employees.find(e => e.id === empId);
+            if (!emp) return;
+
+            const today = getTodayISO();
+            const now = new Date();
+            const nowIso = now.toISOString();
+            const exactTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+
+            let rec = getEmployeeDayRecord(emp.id, today);
+            const status = evaluateTurnStatus(rec);
+
+            if (!status.allowed.includes(eventType)) {
+                playFeedbackTone('err');
+                showToast('Acción no permitida en el estado actual del turno.', 'error');
+                return;
+            }
+
+            if (!rec) {
+                rec = {
+                    id: `${emp.id}_${today}`,
+                    employeeId: emp.id,
+                    date: today,
+                    clockIn: null,
+                    lunchStart: null,
+                    lunchEnd: null,
+                    clockOut: null,
+                    synced: false,
+                    logs: []
+                };
+                attendanceRecords.push(rec);
+            }
+
+            const eventTitles = {
+                'ENTRADA': 'Entrada Registrada',
+                'INICIO_COMIDA': 'Inicio de Comida',
+                'FIN_COMIDA': 'Fin de Comida',
+                'SALIDA': 'Salida Registrada'
+            };
+
+            if (eventType === 'ENTRADA') rec.clockIn = nowIso;
+            if (eventType === 'INICIO_COMIDA') rec.lunchStart = nowIso;
+            if (eventType === 'FIN_COMIDA') rec.lunchEnd = nowIso;
+            if (eventType === 'SALIDA') rec.clockOut = nowIso;
+
+            const seqNum = (rec.logs ? rec.logs.length : 0) + 1;
+            const recordUniqueId = `${emp.id}_${today}_${seqNum}`;
+
+            rec.synced = false;
+            rec.logs = rec.logs || [];
+            rec.logs.push({
+                id_registro: recordUniqueId,
+                type: eventType,
+                time: nowIso,
+                synced: false
+            });
+
+            saveStorage(STORAGE.ATTENDANCE, attendanceRecords);
+
+            // Payload exacto compatible con la tabla Excel de OneDrive
+            const oneDrivePayload = {
+                id_registro: recordUniqueId,
+                fecha: today,
+                hora: exactTime,
+                id_empleado: emp.id,
+                nombre: emp.name,
+                departamento: emp.dept,
+                puesto: emp.role,
+                evento: eventType,
+                dispositivo: 'Kiosko QRTime Sync'
+            };
+
+            enqueueOneDrivePayload(oneDrivePayload);
+            playFeedbackTone('ok');
+            renderScannedEmployeePanel(emp.id, true, eventTitles[eventType], nowIso);
+            refreshUI();
+            showToast(`${emp.name}: ${eventTitles[eventType]} (${exactTime})`, 'success');
+        };
+
+        function renderScannedEmployeePanel(empId, showBanner = false, bannerTitle = '', bannerIso = null) {
+            const emp = employees.find(e => e.id === empId);
+            if (!emp) return;
+
+            document.getElementById('kiosk-idle-card').classList.add('hidden');
+            document.getElementById('kiosk-scanned-card').classList.remove('hidden');
+
+            const initials = emp.name.split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase();
+            document.getElementById('scanned-avatar').textContent = initials;
+            document.getElementById('scanned-name').textContent = emp.name;
+            document.getElementById('scanned-id-badge').textContent = emp.id;
+            document.getElementById('scanned-meta').textContent = `${emp.role} • ${emp.dept}`;
+
+            const rec = getEmployeeDayRecord(emp.id, getTodayISO());
+            const st = evaluateTurnStatus(rec);
+
+            const stBadge = document.getElementById('scanned-status-badge');
+            const stDot = document.getElementById('scanned-status-dot');
+            const stText = document.getElementById('scanned-status-text');
+            stBadge.className = `self-start sm:self-center inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold border ${st.badgeClass}`;
+            stDot.className = `w-2.5 h-2.5 rounded-full ${st.dotClass}`;
+            stText.textContent = st.label;
+
+            document.getElementById('day-time-in').textContent = rec ? formatTimeOnly(rec.clockIn) : '--:--';
+            document.getElementById('day-time-lstart').textContent = rec ? formatTimeOnly(rec.lunchStart) : '--:--';
+            document.getElementById('day-time-lend').textContent = rec ? formatTimeOnly(rec.lunchEnd) : '--:--';
+            document.getElementById('day-time-out').textContent = rec ? formatTimeOnly(rec.clockOut) : '--:--';
+
+            const banner = document.getElementById('punch-success-banner');
+            if (showBanner) {
+                document.getElementById('banner-title').textContent = `✓ ${bannerTitle}`;
+                document.getElementById('banner-subtitle').textContent = webhookUrl
+                    ? (navigator.onLine ? 'Guardado en local y enviando a Excel en OneDrive' : 'Guardado en cola Offline (subirá al volver red)')
+                    : 'Guardado localmente (configura Webhook para subir a OneDrive)';
+                document.getElementById('banner-clock').textContent = formatTimeOnly(bannerIso, false);
+                banner.classList.remove('hidden');
+            } else {
+                banner.classList.add('hidden');
+            }
+
+            document.getElementById('action-btn-in').disabled = !st.allowed.includes('ENTRADA');
+            document.getElementById('action-btn-lstart').disabled = !st.allowed.includes('INICIO_COMIDA');
+            document.getElementById('action-btn-lend').disabled = !st.allowed.includes('FIN_COMIDA');
+            document.getElementById('action-btn-out').disabled = !st.allowed.includes('SALIDA');
+        }
+
+        window.closeScannedCard = function() {
+            activeScannedEmpId = null;
+            document.getElementById('kiosk-scanned-card').classList.add('hidden');
+            document.getElementById('kiosk-idle-card').classList.remove('hidden');
+        };
+
+        /* =====================================================================
+           MÓDULO 8: CÁLCULO DE HORAS NETAS Y RENDERIZADO DE UI
+           ===================================================================== */
+        function computeNetHours(rec) {
+            if (!rec || !rec.clockIn) return { text: '0h 00m', decimal: 0 };
+            const start = new Date(rec.clockIn).getTime();
+            const isToday = rec.date === getTodayISO();
+            const end = rec.clockOut ? new Date(rec.clockOut).getTime() : (isToday ? Date.now() : start);
+            let ms = Math.max(0, end - start);
+
+            if (rec.lunchStart) {
+                const ls = new Date(rec.lunchStart).getTime();
+                const le = rec.lunchEnd ? new Date(rec.lunchEnd).getTime() : (rec.clockOut ? new Date(rec.clockOut).getTime() : (isToday ? Date.now() : ls));
+                ms = Math.max(0, ms - Math.max(0, le - ls));
+            }
+
+            const totalMins = Math.floor(ms / 60000);
+            const h = Math.floor(totalMins / 60);
+            const m = totalMins % 60;
+            return {
+                text: `${h}h ${String(m).padStart(2, '0')}m`,
+                decimal: Number((ms / 3600000).toFixed(2))
+            };
+        }
+
+        function refreshUI() {
+            renderSimulatorButtons();
+            renderRecentPunchesFeed();
+            if (!document.getElementById('view-admin').classList.contains('hidden')) {
+                renderReportsTable();
+                renderStaffDirectory();
+            }
+        }
+
+        function renderSimulatorButtons() {
+            const container = document.getElementById('simulator-buttons-grid');
+            container.innerHTML = employees.map(emp => `
+                <button type="button" onclick="processScannedQrCode('${emp.id}', true)" class="p-2.5 rounded-xl bg-slate-50 hover:bg-brand-50 border border-slate-200 hover:border-brand-300 text-left transition-all flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                        <div class="font-mono text-[11px] font-bold text-brand-600">${emp.id}</div>
+                        <div class="text-xs font-semibold text-slate-800 truncate">${emp.name}</div>
+                    </div>
+                    <span class="text-slate-400 text-xs">QR →</span>
+                </button>
+            `).join('');
+        }
+
+        function renderRecentPunchesFeed() {
+            const today = getTodayISO();
+            const todayRecords = attendanceRecords.filter(r => r.date === today);
+            let flatLogs = [];
+
+            todayRecords.forEach(r => {
+                const emp = employees.find(e => e.id === r.employeeId);
+                const empName = emp ? emp.name : r.employeeId;
+                (r.logs || []).forEach(l => {
+                    flatLogs.push({ ...l, empName, empId: r.employeeId });
+                });
+            });
+
+            flatLogs.sort((a, b) => new Date(b.time) - new Date(a.time));
+            document.getElementById('today-total-punches').textContent = `${flatLogs.length} movimientos`;
+
+            const feed = document.getElementById('recent-punches-feed');
+            if (flatLogs.length === 0) {
+                feed.innerHTML = '<p class="text-sm text-slate-400 text-center py-4">Aún no hay movimientos registrados hoy.</p>';
+                return;
+            }
+
+            const eventStyles = {
+                'ENTRADA': { label: 'Entrada', cls: 'bg-emerald-100 text-emerald-700' },
+                'INICIO_COMIDA': { label: 'Inicio Comida', cls: 'bg-amber-100 text-amber-700' },
+                'FIN_COMIDA': { label: 'Fin Comida', cls: 'bg-sky-100 text-sky-700' },
+                'SALIDA': { label: 'Salida', cls: 'bg-rose-100 text-rose-700' }
+            };
+
+            feed.innerHTML = flatLogs.slice(0, 6).map(item => {
+                const ev = eventStyles[item.type] || { label: item.type, cls: 'bg-slate-100 text-slate-700' };
+                const syncBadge = item.synced
+                    ? '<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">Sincronizado</span>'
+                    : '<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold">Pendiente</span>';
+
+                return `
+                    <div class="flex items-center justify-between p-3 rounded-2xl bg-slate-50 border border-slate-100 gap-2">
+                        <div class="flex items-center gap-2.5 min-w-0">
+                            <span class="px-2 py-0.5 rounded-md text-[11px] font-bold shrink-0 ${ev.cls}">${ev.label}</span>
+                            <span class="font-semibold text-sm text-slate-800 truncate">${item.empName}</span>
+                            <span class="font-mono text-[11px] text-slate-400 hidden sm:inline">${item.empId}</span>
+                        </div>
+                        <div class="flex items-center gap-2 shrink-0">
+                            <span class="font-mono text-xs font-bold text-slate-700">${formatTimeOnly(item.time, true)}</span>
+                            ${syncBadge}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        /* =====================================================================
+           MÓDULO 9: ADMINISTRACIÓN, GAFETES QR OFFLINE Y ONEDRIVE
+           ===================================================================== */
+        window.switchMainView = function(view) {
+            const kiosk = document.getElementById('view-kiosk');
+            const admin = document.getElementById('view-admin');
+            const btnK = document.getElementById('nav-kiosk-btn');
+            const btnA = document.getElementById('nav-admin-btn');
+
+            if (view === 'kiosk') {
+                kiosk.classList.remove('hidden');
+                admin.classList.add('hidden');
+                btnK.className = 'px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all bg-white text-brand-600 shadow-sm';
+                btnA.className = 'px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all text-slate-600 hover:text-slate-900';
+                refreshUI();
+            } else {
+                kiosk.classList.add('hidden');
+                admin.classList.remove('hidden');
+                btnA.className = 'px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all bg-white text-brand-600 shadow-sm';
+                btnK.className = 'px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all text-slate-600 hover:text-slate-900';
+
+                const dateInp = document.getElementById('report-filter-date');
+                if (!dateInp.value) dateInp.value = getTodayISO();
+                document.getElementById('power-automate-url').value = webhookUrl;
+                switchAdminTab('reports');
+            }
+        };
+
+        window.requestAdminPanel = function() {
+            if (isAdminLoggedIn) {
+                switchMainView('admin');
+                return;
+            }
+            document.getElementById('login-admin-pwd').value = '';
+            document.getElementById('login-admin-err').classList.add('hidden');
+            document.getElementById('admin-login-modal').classList.remove('hidden');
+            setTimeout(() => document.getElementById('login-admin-pwd').focus(), 80);
+        };
+
+        window.closeAdminLoginModal = function() {
+            document.getElementById('admin-login-modal').classList.add('hidden');
+        };
+
+        window.submitAdminLogin = function(e) {
+            e.preventDefault();
+            const val = document.getElementById('login-admin-pwd').value;
+            if (val === adminPassword) {
+                isAdminLoggedIn = true;
+                closeAdminLoginModal();
+                switchMainView('admin');
+                showToast('Acceso concedido al Panel de Administración.', 'success');
+            } else {
+                document.getElementById('login-admin-err').classList.remove('hidden');
+            }
+        };
+
+        window.logoutAdminPanel = function() {
+            isAdminLoggedIn = false;
+            switchMainView('kiosk');
+        };
+
+        window.switchAdminTab = function(tabName) {
+            const tabs = ['reports', 'staff', 'onedrive', 'backup'];
+            tabs.forEach(t => {
+                const panel = document.getElementById(`admin-tab-${t}`);
+                const btn = document.getElementById(`subtab-btn-${t}`);
+                if (t === tabName) {
+                    panel.classList.remove('hidden');
+                    btn.className = 'flex-1 min-w-[150px] py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold transition-all bg-brand-600 text-white shadow-sm';
+                } else {
+                    panel.classList.add('hidden');
+                    btn.className = 'flex-1 min-w-[150px] py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold transition-all text-slate-600 hover:bg-slate-100';
+                }
+            });
+
+            if (tabName === 'reports') renderReportsTable();
+            if (tabName === 'staff') {
+                fillNextEmployeeId();
+                renderStaffDirectory();
+            }
+        };
+
+        // Pestaña 1: Bitácora y Reportes
+        window.renderReportsTable = function() {
+            const today = getTodayISO();
+            let working = 0, lunch = 0;
+
+            employees.forEach(emp => {
+                const st = evaluateTurnStatus(getEmployeeDayRecord(emp.id, today));
+                if (st.code === 'WORK' || st.code === 'WORK_POST') working++;
+                if (st.code === 'LUNCH') lunch++;
+            });
+
+            document.getElementById('kpi-staff-count').textContent = employees.length;
+            document.getElementById('kpi-working-count').textContent = working;
+            document.getElementById('kpi-lunch-count').textContent = lunch;
+            document.getElementById('kpi-queue-count').textContent = syncQueue.length;
+
+            // Actualizar filtros dinámicos
+            const deptSel = document.getElementById('report-filter-dept');
+            const empSel = document.getElementById('report-filter-emp');
+            const prevDept = deptSel.value;
+            const prevEmp = empSel.value;
+
+            const depts = [...new Set(employees.map(e => e.dept).filter(Boolean))];
+            deptSel.innerHTML = '<option value="ALL">Todos los Deptos.</option>' +
+                depts.map(d => `<option value="${d}">${d}</option>`).join('');
+            if (prevDept === 'ALL' || depts.includes(prevDept)) deptSel.value = prevDept;
+
+            empSel.innerHTML = '<option value="ALL">Todos los Empleados</option>' +
+                employees.map(e => `<option value="${e.id}">${e.name}</option>`).join('');
+            if (prevEmp === 'ALL' || employees.some(e => e.id === prevEmp)) empSel.value = prevEmp;
+
+            const selDate = document.getElementById('report-filter-date').value;
+            const selDept = deptSel.value;
+            const selEmp = empSel.value;
+
+            let rows = [];
+            if (selDate) {
+                let targetEmps = [...employees];
+                if (selDept !== 'ALL') targetEmps = targetEmps.filter(e => e.dept === selDept);
+                if (selEmp !== 'ALL') targetEmps = targetEmps.filter(e => e.id === selEmp);
+
+                targetEmps.forEach(emp => {
+                    rows.push({ emp, date: selDate, rec: getEmployeeDayRecord(emp.id, selDate) });
+                });
+            } else {
+                attendanceRecords.forEach(rec => {
+                    const emp = employees.find(e => e.id === rec.employeeId) || { id: rec.employeeId, name: 'Eliminado', dept: '-', role: '-' };
+                    rows.push({ emp, date: rec.date, rec });
+                });
+                if (selDept !== 'ALL') rows = rows.filter(r => r.emp.dept === selDept);
+                if (selEmp !== 'ALL') rows = rows.filter(r => r.emp.id === selEmp);
+                rows.sort((a, b) => b.date.localeCompare(a.date));
+            }
+
+            const tbody = document.getElementById('reports-table-body');
+            if (rows.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="8" class="py-8 text-center text-slate-400">No hay registros para mostrar.</td></tr>`;
+                return;
+            }
+
+            tbody.innerHTML = rows.map(({ emp, date, rec }) => {
+                const st = evaluateTurnStatus(rec);
+                const hrs = computeNetHours(rec);
+                const lunchStr = rec && rec.lunchStart
+                    ? `${formatTimeOnly(rec.lunchStart)} - ${rec.lunchEnd ? formatTimeOnly(rec.lunchEnd) : 'En curso'}`
+                    : '--:--';
+
+                const odBadge = !rec
+                    ? '<span class="text-slate-300">-</span>'
+                    : (rec.synced
+                        ? '<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold">Sincronizado</span>'
+                        : '<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-xs font-bold">Pendiente</span>');
+
+                return `
+                    <tr class="hover:bg-slate-50">
+                        <td class="py-3.5 px-4">
+                            <div class="font-bold text-slate-900">${emp.name}</div>
+                            <div class="text-xs text-slate-500">${emp.dept} • <span class="font-mono text-brand-600">${emp.id}</span></div>
+                        </td>
+                        <td class="py-3.5 px-3 font-mono text-xs text-slate-600">${date}</td>
+                        <td class="py-3.5 px-3 font-mono text-xs font-bold text-slate-800">${rec ? formatTimeOnly(rec.clockIn) : '--:--'}</td>
+                        <td class="py-3.5 px-3 font-mono text-xs text-slate-600">${lunchStr}</td>
+                        <td class="py-3.5 px-3 font-mono text-xs font-bold text-slate-800">${rec ? formatTimeOnly(rec.clockOut) : '--:--'}</td>
+                        <td class="py-3.5 px-3"><span class="font-mono text-xs font-bold px-2 py-1 rounded-md bg-slate-100 text-slate-800">${hrs.text}</span></td>
+                        <td class="py-3.5 px-3 text-center">${odBadge}</td>
+                        <td class="py-3.5 px-4 text-right">
+                            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${st.badgeClass}">
+                                <span class="w-1.5 h-1.5 rounded-full ${st.dotClass}"></span>
+                                ${st.label}
+                            </span>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        };
+
+        window.exportReportCSV = function() {
+            const selDate = document.getElementById('report-filter-date').value;
+            const headers = ['Fecha', 'ID Empleado', 'Nombre', 'Departamento', 'Puesto', 'Entrada', 'Inicio Comida', 'Fin Comida', 'Salida', 'Horas Netas', 'Horas Decimales', 'Estado OneDrive', 'Estado Turno'];
+            const lines = [headers.join(',')];
+
+            const list = selDate
+                ? employees.map(emp => ({ emp, date: selDate, rec: getEmployeeDayRecord(emp.id, selDate) }))
+                : attendanceRecords.map(rec => ({
+                    emp: employees.find(e => e.id === rec.employeeId) || { id: rec.employeeId, name: 'Eliminado', dept: '-', role: '-' },
+                    date: rec.date,
+                    rec
+                }));
+
+            list.forEach(({ emp, date, rec }) => {
+                const st = evaluateTurnStatus(rec);
+                const hrs = computeNetHours(rec);
+                lines.push([
+                    date,
+                    `"${emp.id}"`,
+                    `"${emp.name.replace(/"/g, '""')}"`,
+                    `"${emp.dept.replace(/"/g, '""')}"`,
+                    `"${emp.role.replace(/"/g, '""')}"`,
+                    rec && rec.clockIn ? formatTimeOnly(rec.clockIn, true) : '--:--',
+                    rec && rec.lunchStart ? formatTimeOnly(rec.lunchStart, true) : '--:--',
+                    rec && rec.lunchEnd ? formatTimeOnly(rec.lunchEnd, true) : '--:--',
+                    rec && rec.clockOut ? formatTimeOnly(rec.clockOut, true) : '--:--',
+                    `"${hrs.text}"`,
+                    hrs.decimal,
+                    rec ? (rec.synced ? 'Sincronizado' : 'Pendiente') : 'Sin registro',
+                    `"${st.label}"`
+                ].join(','));
+            });
+
+            const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+            triggerFileDownload(blob, `Reporte_Asistencia_${selDate || 'Historico'}.csv`);
+            showToast('Reporte Excel (.csv) descargado.', 'success');
+        };
+
+        // Pestaña 2: Personal y Gafetes QR
+        window.fillNextEmployeeId = function() {
+            let max = 1000;
+            employees.forEach(e => {
+                const m = e.id.match(/(\d+)/);
+                if (m) max = Math.max(max, parseInt(m[1], 10));
+            });
+            document.getElementById('form-emp-id').value = `EMP-${max + 1}`;
+        };
+
+        window.handleCreateEmployee = function(e) {
+            e.preventDefault();
+            const id = document.getElementById('form-emp-id').value.trim().toUpperCase();
+            const name = document.getElementById('form-emp-name').value.trim();
+            const dept = document.getElementById('form-emp-dept').value.trim();
+            const role = document.getElementById('form-emp-role').value.trim();
+
+            if (employees.some(emp => emp.id.toUpperCase() === id)) {
+                showToast(`El ID QR "${id}" ya existe en el directorio.`, 'error');
+                return;
+            }
+
+            const newEmp = { id, name, dept, role };
+            employees.push(newEmp);
+            saveStorage(STORAGE.EMPLOYEES, employees);
+
+            e.target.reset();
+            fillNextEmployeeId();
+            refreshUI();
+            showToast(`Colaborador ${name} (${id}) agregado.`, 'success');
+            openBadgePreview(newEmp.id);
+        };
+
+        window.removeEmployeeById = function(empId) {
+            const emp = employees.find(e => e.id === empId);
+            if (!emp) return;
+            employees = employees.filter(e => e.id !== empId);
+            saveStorage(STORAGE.EMPLOYEES, employees);
+            if (activeScannedEmpId === empId) closeScannedCard();
+            refreshUI();
+            showToast(`Colaborador ${emp.name} eliminado.`, 'info');
+        };
+
+        function renderStaffDirectory() {
+            document.getElementById('staff-total-pill').textContent = `${employees.length} empleados`;
+            const grid = document.getElementById('staff-directory-grid');
+
+            grid.innerHTML = employees.map(emp => `
+                <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col justify-between gap-3">
+                    <div>
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="font-mono text-xs font-bold px-2 py-0.5 rounded bg-brand-100 text-brand-700">${emp.id}</span>
+                            <button onclick="removeEmployeeById('${emp.id}')" class="text-slate-400 hover:text-rose-600 text-xs font-bold px-1.5 py-0.5 rounded" title="Eliminar">✕</button>
+                        </div>
+                        <div class="font-bold text-sm text-slate-900 mt-1.5">${emp.name}</div>
+                        <div class="text-xs text-slate-500">${emp.role} • ${emp.dept}</div>
+                    </div>
+                    <button onclick="openBadgePreview('${emp.id}')" class="w-full py-2 px-3 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold shadow-sm transition-all">
+                        Generar Gafete QR
+                    </button>
+                </div>
+            `).join('');
+        }
+
+        window.openBadgePreview = function(empId) {
+            const emp = employees.find(e => e.id === empId);
+            if (!emp) return;
+            currentBadgeEmployee = emp;
+
+            document.getElementById('modal-badge-name').textContent = emp.name;
+            document.getElementById('modal-badge-role').textContent = emp.role;
+            document.getElementById('modal-badge-dept').textContent = emp.dept;
+            document.getElementById('modal-badge-id').textContent = emp.id;
+
+            const canvas = document.getElementById('offline-qr-canvas');
+            PureQR.drawToCanvas(canvas, emp.id);
+
+            document.getElementById('badge-modal').classList.remove('hidden');
+        };
+
+        window.closeBadgeModal = function() {
+            document.getElementById('badge-modal').classList.add('hidden');
+        };
+
+        window.downloadBadgeImagePNG = function() {
+            if (!currentBadgeEmployee) return;
+            const qrCanvas = document.getElementById('offline-qr-canvas');
+
+            const exportCanvas = document.createElement('canvas');
+            exportCanvas.width = 400;
+            exportCanvas.height = 540;
+            const ctx = exportCanvas.getContext('2d');
+
+            // Fondo corporativo azul oscuro
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(0, 0, 400, 540);
+            ctx.fillStyle = '#2563eb';
+            ctx.fillRect(0, 0, 400, 14);
+
+            ctx.fillStyle = '#93c5fd';
+            ctx.font = 'bold 14px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('QRTIME SYNC • CREDENCIAL LABORAL', 200, 50);
+
+            // Marco blanco para QR
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.roundRect(95, 76, 210, 210, 16);
+            ctx.fill();
+            ctx.drawImage(qrCanvas, 110, 91, 180, 180);
+
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 23px sans-serif';
+            ctx.fillText(currentBadgeEmployee.name, 200, 338);
+
+            ctx.fillStyle = '#bfdbfe';
+            ctx.font = '600 15px sans-serif';
+            ctx.fillText(currentBadgeEmployee.role, 200, 366);
+
+            ctx.fillStyle = '#94a3b8';
+            ctx.font = '13px sans-serif';
+            ctx.fillText(currentBadgeEmployee.dept.toUpperCase(), 200, 390);
+
+            ctx.fillStyle = '#1e293b';
+            ctx.beginPath();
+            ctx.roundRect(95, 425, 210, 46, 12);
+            ctx.fill();
+
+            ctx.fillStyle = '#38bdf8';
+            ctx.font = 'bold 19px monospace';
+            ctx.fillText(currentBadgeEmployee.id, 200, 455);
+
+            const a = document.createElement('a');
+            a.download = `Gafete_${currentBadgeEmployee.id}_${currentBadgeEmployee.name.replace(/\s+/g, '_')}.png`;
+            a.href = exportCanvas.toDataURL('image/png');
+            a.click();
+            showToast('Gafete PNG descargado correctamente.', 'success');
+        };
+
+        // Pestaña 3: OneDrive / Power Automate
+        window.savePowerAutomateUrl = function() {
+            const url = document.getElementById('power-automate-url').value.trim();
+            if (!url) {
+                showToast('Pega primero la URL HTTP POST de Power Automate.', 'error');
+                return;
+            }
+            webhookUrl = url;
+            localStorage.setItem(STORAGE.WEBHOOK_URL, webhookUrl);
+            updateSyncStatusUI();
+            showToast('URL Webhook guardada. Sincronizando cola pendiente...', 'success');
+            syncPendingQueue(false);
+        };
+
+        window.clearPowerAutomateUrl = function() {
+            webhookUrl = '';
+            localStorage.removeItem(STORAGE.WEBHOOK_URL);
+            document.getElementById('power-automate-url').value = '';
+            updateSyncStatusUI();
+            showToast('Webhook desconectado. Operando en modo local.', 'info');
+        };
+
+        window.testPowerAutomateWebhook = async function() {
+            const url = document.getElementById('power-automate-url').value.trim() || webhookUrl;
+            if (!url) {
+                showToast('Ingresa una URL Webhook antes de probar.', 'error');
+                return;
+            }
+            if (!navigator.onLine) {
+                showToast('No tienes conexión a internet para realizar la prueba.', 'error');
+                return;
+            }
+
+            const now = new Date();
+            const testPayload = {
+                id_registro: `TEST_${Date.now()}`,
+                fecha: getTodayISO(),
+                hora: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`,
+                id_empleado: 'EMP-TEST',
+                nombre: 'Prueba de Conexión QRTime',
+                departamento: 'Sistemas',
+                puesto: 'Verificación Webhook',
+                evento: 'PRUEBA_CONEXION',
+                dispositivo: 'Kiosko QRTime Sync'
+            };
+
+            try {
+                showToast('Enviando prueba a Power Automate...', 'info');
+                const res = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(testPayload)
+                });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                showToast('✓ ¡Conexión exitosa! Revisa tu tabla de Excel en OneDrive.', 'success');
+            } catch (err) {
+                showToast(`Error de conexión (${err.message}). Verifica la URL y permisos del flujo.`, 'error');
+            }
+        };
+
+        window.downloadOneDriveTemplateCSV = function() {
+            const headers = 'id_registro,fecha,hora,id_empleado,nombre,departamento,puesto,evento,dispositivo\n';
+            const sampleRow = `EMP-1001_${getTodayISO()}_1,${getTodayISO()},09:00:00,EMP-1001,Carlos Mendoza,Operaciones,Gerente de Operaciones,ENTRADA,Kiosko Principal\n`;
+            const blob = new Blob(['\uFEFF' + headers + sampleRow], { type: 'text/csv;charset=utf-8;' });
+            triggerFileDownload(blob, 'Plantilla_Asistencias_OneDrive.csv');
+            showToast('Plantilla Excel descargada.', 'success');
+        };
+
+        window.copySamplePayload = function() {
+            const text = document.getElementById('sample-json-box').textContent;
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+            showToast('JSON de ejemplo copiado al portapapeles.', 'success');
+        };
+
+        // Pestaña 4: Respaldo Local y Seguridad
+        window.exportFullBackupJSON = function() {
+            const data = {
+                app: 'QRTime Sync OneDrive Edition',
+                exportedAt: new Date().toISOString(),
+                employees,
+                attendanceRecords,
+                syncQueue
+            };
+            const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+            triggerFileDownload(blob, `Respaldo_QRTime_${getTodayISO()}.json`);
+            showToast('Respaldo JSON descargado.', 'success');
+        };
+
+        window.importFullBackupJSON = function(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    const parsed = JSON.parse(e.target.result);
+                    if (!Array.isArray(parsed.employees) || !Array.isArray(parsed.attendanceRecords)) {
+                        throw new Error('Archivo inválido');
+                    }
+                    employees = parsed.employees;
+                    attendanceRecords = parsed.attendanceRecords;
+                    syncQueue = Array.isArray(parsed.syncQueue) ? parsed.syncQueue : [];
+                    saveStorage(STORAGE.EMPLOYEES, employees);
+                    saveStorage(STORAGE.ATTENDANCE, attendanceRecords);
+                    saveStorage(STORAGE.SYNC_QUEUE, syncQueue);
+                    updateSyncStatusUI();
+                    refreshUI();
+                    showToast('Base de datos restaurada correctamente.', 'success');
+                } catch (err) {
+                    showToast('Error al leer el archivo JSON de respaldo.', 'error');
+                }
+                event.target.value = '';
+            };
+            reader.readAsText(file);
+        };
+
+        window.resetDemoDatabase = function() {
+            employees = [...DEFAULT_EMPLOYEES];
+            attendanceRecords = [];
+            syncQueue = [];
+            saveStorage(STORAGE.EMPLOYEES, employees);
+            saveStorage(STORAGE.ATTENDANCE, attendanceRecords);
+            saveStorage(STORAGE.SYNC_QUEUE, syncQueue);
+            closeScannedCard();
+            updateSyncStatusUI();
+            refreshUI();
+            showToast('Datos de prueba restablecidos.', 'info');
+        };
+
+        window.handleChangeAdminPassword = function(e) {
+            e.preventDefault();
+            const newPwd = document.getElementById('new-admin-pwd').value.trim();
+            if (newPwd.length < 4) return;
+            adminPassword = newPwd;
+            localStorage.setItem(STORAGE.ADMIN_PWD, adminPassword);
+            e.target.reset();
+            showToast('Contraseña de administrador actualizada.', 'success');
+        };
+
+        function triggerFileDownload(blob, filename) {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+
+        /* =====================================================================
+           MÓDULO 10: NOTIFICACIONES TOAST E INICIALIZACIÓN
+           ===================================================================== */
+        window.showToast = function(msg, type = 'info') {
+            const stack = document.getElementById('toast-container');
+            const el = document.createElement('div');
+            const styles = {
+                success: 'bg-slate-900 text-white border-emerald-500',
+                error: 'bg-rose-700 text-white border-rose-300',
+                info: 'bg-slate-800 text-white border-brand-500'
+            };
+            el.className = `pointer-events-auto px-4 py-3.5 rounded-2xl shadow-xl border-l-4 text-sm font-medium transition-all duration-300 ${styles[type] || styles.info}`;
+            el.textContent = msg;
+            stack.appendChild(el);
+
+            setTimeout(() => {
+                el.style.opacity = '0';
+                setTimeout(() => el.remove(), 300);
+            }, 3500);
+        };
+
+        window.addEventListener('DOMContentLoaded', () => {
+            setPunchMode(punchMode);
+            updateSyncStatusUI();
+            refreshUI();
+            if (navigator.onLine && webhookUrl && syncQueue.length > 0) {
+                syncPendingQueue(false);
+            }
+        });
+    </script>
+</body>
+</html>
