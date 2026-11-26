@@ -1114,7 +1114,7 @@
         }
         let attendanceRecords = loadStorage(STORAGE.ATTENDANCE, []);
         let syncQueue = loadStorage(STORAGE.SYNC_QUEUE, []);
-        let webhookUrl = localStorage.getItem(STORAGE.WEBHOOK_URL) || '';
+        let webhookUrl = localStorage.getItem(STORAGE.WEBHOOK_URL) || 'https://defaulte744f46d89e34b6e8a3fad38d08031.b5.environment.api.powerplatform.com:443/powerautomate/automations/direct/cu/11/workflows/19ee2892649741c5bd6eed7b9723c796/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=umLRk_ksPZji_kBWjH3ACqUQqz9598Vxl8GePrbyfWU';
         let adminPassword = localStorage.getItem(STORAGE.ADMIN_PWD) || '2417';
         let punchMode = localStorage.getItem(STORAGE.PUNCH_MODE) || 'AUTO';
 
